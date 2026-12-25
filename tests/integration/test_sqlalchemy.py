@@ -5,7 +5,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from partial_tables import PartialAllowed, PartialSQLAlchemyMixin, PartialTable
-from tests.integration.database.sqlalchemy_tables import Business, BusinessDraft, FranchiseDraft
+from tests.integration.database.sqlalchemy_tables import (
+    Business,
+    BusinessApplication,
+    BusinessDraft,
+    DecoratedDraft,
+    FranchiseDraft,
+)
 
 
 class TestSQLAlchemyPartialTable:
@@ -28,6 +34,18 @@ class TestSQLAlchemyPartialTable:
 
         assert FranchiseDraft.__table__.c.franchisor.nullable is True
         assert Business.__table__.c.city.nullable is False
+
+    def test_partial_model_keeps_shared_table_required(self) -> None:
+        """Test that a partial model stored in a complete table leaves that table's columns required."""
+
+        assert BusinessApplication.__table__ is Business.__table__
+        assert Business.__table__.c.applicant.nullable is True
+        assert Business.__table__.c.city.nullable is False
+
+    def test_table_mapped_by_decorator_is_partial(self) -> None:
+        """Test that a partial table mapped after its class exists has nullable marked columns."""
+
+        assert DecoratedDraft.__table__.c.city.nullable is True
 
     @pytest.mark.parametrize("model", [BusinessDraft, Business])
     def test_preserves_column_options(self, model: type[BusinessDraft | Business]) -> None:

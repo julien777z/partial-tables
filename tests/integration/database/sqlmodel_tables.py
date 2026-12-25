@@ -1,5 +1,6 @@
 from typing import Annotated
 
+from pydantic import AfterValidator
 from sqlalchemy import CheckConstraint, Column, ForeignKey, String
 from sqlmodel import Field, SQLModel
 
@@ -28,7 +29,9 @@ class SQLModelBusinessBase(PartialSQLModelMixin, SQLModel):
         )
     )
     founder_id: Annotated[int, PartialAllowed()] = Field(sa_column_args=[ForeignKey("owner.owner_id")])
-    slogan: str | None = Field(default=None, sa_column=Column(String))
+    code: Annotated[str, PartialAllowed()] = Field(sa_column_kwargs={"nullable": False})
+    slogan: Annotated[str | None, AfterValidator(lambda value: f"{value}!")] = Field(sa_column=Column(String))
+    motto: Annotated[str, PartialAllowed(), AfterValidator(lambda value: f"{value}!")]
 
 
 class BusinessDraft(SQLModelBusinessBase, PartialTable, table=True):
@@ -72,6 +75,23 @@ class OverrideBusiness(OverrideBusinessBase, table=True):
     """Complete table with the base's fields."""
 
     __tablename__ = "override_business"
+
+
+class ContactMixin(PartialTable):
+    """Marked fields of a base that is not a model."""
+
+    email: Annotated[str, PartialAllowed()]
+    support_id: Annotated[
+        int,
+        PartialAllowed(),
+        Field(sa_column=Column(ForeignKey(Owner.__table__.c.owner_id), nullable=False)),
+    ]
+
+
+class ContactDraft(ContactMixin, SQLModelBusinessBase, table=True):
+    """Partial table with fields from a base that is not a model."""
+
+    __tablename__ = "contact_draft"
 
 
 class RegionBase(SQLModel):

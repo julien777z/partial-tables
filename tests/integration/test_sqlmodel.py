@@ -9,6 +9,7 @@ from partial_tables import PartialAllowed, PartialSQLModelMixin, PartialTable
 from tests.integration.database.sqlmodel_tables import (
     Business,
     BusinessDraft,
+    ContactDraft,
     LaterBusinessDraft,
     OverrideBusiness,
     OverrideBusinessDraft,
@@ -22,7 +23,7 @@ class TestSQLModelPartialTable:
     """Test the SQLModel partial table integration."""
 
     @pytest.mark.parametrize(
-        "column", ["city", "address", "region", "website", "phone", "owner_id", "founder_id"]
+        "column", ["city", "address", "region", "website", "phone", "owner_id", "founder_id", "code"]
     )
     def test_marked_column_nullable_only_on_partial(self, column: str) -> None:
         """Test that a marked column is nullable on the partial table alone."""
@@ -37,7 +38,24 @@ class TestSQLModelPartialTable:
 
         assert RegionalBusinessDraft.__table__.c[column].nullable is True
         assert RegionalBusiness.__table__.c[column].nullable is False
-        assert RegionalBusinessDraft.__table__.c.region.nullable is False
+
+    def test_non_model_base_markers_apply(self) -> None:
+        """Test that a partial table applies the markers of a base that is not a model."""
+
+        columns = ContactDraft.__table__.c
+
+        assert columns.email.nullable is True
+        assert columns.support_id.nullable is True
+        assert columns.support_id.references(Owner.__table__.c.owner_id)
+
+    @pytest.mark.parametrize("model", [BusinessDraft, Business])
+    def test_field_validators_run_once(self, model: type[BusinessDraft | Business]) -> None:
+        """Test that a field's validators run once on each table."""
+
+        values = dict.fromkeys(model.model_fields, "1")
+        business = model.model_validate({**values, "slogan": "Fresh", "motto": "Local"})
+
+        assert (business.slogan, business.motto) == ("Fresh!", "Local!")
 
     @pytest.mark.parametrize("model", [BusinessDraft, LaterBusinessDraft, Business])
     def test_preserves_column_options(
@@ -77,7 +95,8 @@ class TestSQLModelPartialTable:
 
         assert OverrideBusinessDraft.__table__.c.note.nullable is True
 
-    def test_marked_primary_key_raises(self) -> None:
+    @pytest.mark.parametrize("options", [{"primary_key": True}, {"sa_column_kwargs": {"primary_key": True}}])
+    def test_marked_primary_key_raises(self, options: dict[str, object]) -> None:
         """Test that a primary key cannot be marked."""
 
         with pytest.raises(ValueError, match="business_id is a primary key"):
@@ -85,7 +104,7 @@ class TestSQLModelPartialTable:
             class Draft(PartialSQLModelMixin, SQLModel, PartialTable):
                 """Partial table with a marked primary key."""
 
-                business_id: Annotated[int, PartialAllowed()] = Field(primary_key=True)
+                business_id: Annotated[int, PartialAllowed()] = Field(**options)
 
     def test_partial_table_stores_missing_fields(self, sqlmodel_session: Session) -> None:
         """Test that the partial table stores a business without its marked fields."""

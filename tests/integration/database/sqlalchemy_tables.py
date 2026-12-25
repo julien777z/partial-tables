@@ -63,3 +63,19 @@ class FranchiseDraft(Business, PartialTable):
 
     business_id: Mapped[int] = mapped_column(ForeignKey("business.business_id"), primary_key=True)
     franchisor: Mapped[Annotated[str, PartialAllowed()]] = mapped_column()
+
+
+class BusinessApplication(Business, PartialTable):
+    """Partial model stored in the complete business table."""
+
+    applicant: Mapped[Annotated[str, PartialAllowed()]] = mapped_column()
+
+
+@SQLAlchemyBusinessBase.registry.mapped
+class DecoratedDraft(PartialSQLAlchemyMixin, PartialTable):
+    """Partial table mapped by a decorator."""
+
+    __tablename__ = "decorated_draft"
+
+    business_id: Mapped[int] = mapped_column(primary_key=True)
+    city: Mapped[Annotated[str, PartialAllowed()]] = mapped_column()
