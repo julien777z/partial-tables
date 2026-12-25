@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import uuid
 from typing import Annotated
 
 from sqlalchemy import ARRAY, ForeignKey, String
@@ -20,6 +23,7 @@ class BusinessBase(PartialSQLAlchemyMixin, SQLAlchemyBusinessBase):
     city: Mapped[Annotated[str, PartialAllowed()]] = mapped_column(unique=True)
     address: Mapped[Annotated[str, PartialAllowed()]] = mapped_column(index=True)
     region: Mapped[Annotated[str, PartialAllowed()]] = mapped_column("region_code")
+    uuid: Mapped[uuid.UUID] = mapped_column(default=uuid.uuid4)
     tags: Mapped[list[Annotated[str, PartialAllowed()]]] = mapped_column(ARRAY(String))
 
 

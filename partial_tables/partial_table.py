@@ -1,5 +1,6 @@
 from copy import deepcopy
 from itertools import chain
+from sys import modules
 from typing import Annotated, ClassVar, get_args, get_origin, get_type_hints
 
 from pydantic.fields import FieldInfo
@@ -46,10 +47,11 @@ def resolve_annotations(cls: type, names: set[str]) -> dict[str, object]:
             if name in names
         }
 
-        namespace = {"__module__": base.__module__, "__annotations__": annotations}
-
         resolved |= get_type_hints(
-            type(base.__name__, (), namespace), localns=dict(vars(base)), include_extras=True
+            type(base.__name__, (), {"__annotations__": annotations}),
+            globalns=dict(vars(base)),
+            localns=vars(modules[base.__module__]),
+            include_extras=True,
         )
 
     return resolved
@@ -105,10 +107,14 @@ class PartialSQLModelMixin:
                 fields = [item for item in (cls.__dict__.get(name), *metadata) if isinstance(item, FieldInfo)]
 
                 for options in chain.from_iterable(field.metadata for field in fields):
-                    if isinstance(options, FieldInfoMetadata):
-                        allow_null(
-                            name, options.sa_column if isinstance(options.sa_column, Column) else options
-                        )
+                    if not isinstance(options, FieldInfoMetadata):
+                        continue
+
+                    if isinstance(options.sa_column, Column):
+                        options.sa_column = options.sa_column._copy()
+                        allow_null(name, options.sa_column)
+                    else:
+                        allow_null(name, options)
 
                 annotations[name] = Annotated[field_type | None, *metadata]
 

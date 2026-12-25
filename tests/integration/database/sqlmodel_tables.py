@@ -30,6 +30,12 @@ class Business(SQLModelBusinessBase, table=True):
     __tablename__ = "business"
 
 
+class LaterBusinessDraft(SQLModelBusinessBase, PartialTable, table=True):
+    """Partial business table defined after the complete one."""
+
+    __tablename__ = "later_business_draft"
+
+
 class OverrideBusinessBase(PartialSQLModelMixin, SQLModel):
     """Fields the partial table redeclares."""
 

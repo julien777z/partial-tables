@@ -8,6 +8,7 @@ from partial_tables import PartialAllowed, PartialSQLModelMixin, PartialTable
 from tests.integration.database.sqlmodel_tables import (
     Business,
     BusinessDraft,
+    LaterBusinessDraft,
     OverrideBusiness,
     OverrideBusinessDraft,
 )
@@ -21,10 +22,13 @@ class TestSQLModelPartialTable:
         """Test that a marked column is nullable on the partial table alone."""
 
         assert BusinessDraft.__table__.c[column].nullable is True
+        assert LaterBusinessDraft.__table__.c[column].nullable is True
         assert Business.__table__.c[column].nullable is False
 
-    @pytest.mark.parametrize("model", [BusinessDraft, Business])
-    def test_preserves_column_options(self, model: type[BusinessDraft | Business]) -> None:
+    @pytest.mark.parametrize("model", [BusinessDraft, LaterBusinessDraft, Business])
+    def test_preserves_column_options(
+        self, model: type[BusinessDraft | LaterBusinessDraft | Business]
+    ) -> None:
         """Test that both tables keep the base's column options."""
 
         assert model.__table__.c.city.unique is True
