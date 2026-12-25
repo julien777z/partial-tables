@@ -45,6 +45,7 @@ def resolve_annotations(cls: type, names: set[str]) -> dict[str, object]:
             for name, annotation in get_annotations(base, format=Format.FORWARDREF).items()
             if name in names
         }
+
         namespace = {"__module__": base.__module__, "__annotations__": annotations}
 
         resolved |= get_type_hints(
