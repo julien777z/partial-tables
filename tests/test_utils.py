@@ -1,10 +1,25 @@
 import os
 import signal
+from collections.abc import Iterator
 from contextlib import ExitStack, nullcontext
 
 import pytest
 
 from tests.utils import STOP_SIGNALS, clean_up_after_run, hold_stop_signals
+
+
+@pytest.fixture(autouse=True)
+def heeded_stop_signals() -> Iterator[None]:
+    """Heed every stop signal, whichever ones this run was started to ignore."""
+
+    previous_handlers = {
+        stop_signal: signal.signal(stop_signal, signal.default_int_handler) for stop_signal in STOP_SIGNALS
+    }
+
+    yield
+
+    for stop_signal, handler in previous_handlers.items():
+        signal.signal(stop_signal, handler)
 
 
 class TestCleanUpAfterRun:
@@ -37,17 +52,14 @@ class TestCleanUpAfterRun:
     def test_ignored_signal_stays_ignored(self) -> None:
         """Test that a run started to outlive its terminal is not stopped when the terminal closes."""
 
-        previous_handler = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
-        try:
-            with ExitStack() as run:
-                clean_up_after_run(run.callback, lambda: None)
+        with ExitStack() as run:
+            clean_up_after_run(run.callback, lambda: None)
 
-                os.kill(os.getpid(), signal.SIGHUP)
+            os.kill(os.getpid(), signal.SIGHUP)
 
-            assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
-        finally:
-            signal.signal(signal.SIGHUP, previous_handler)
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
 
 
 class TestHoldStopSignals:
