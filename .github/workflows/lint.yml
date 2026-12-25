@@ -1,0 +1,38 @@
+name: Lint
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "partial_tables/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - "poetry.lock"
+      - ".github/workflows/lint.yml"
+      - ".github/actions/setup-python-poetry/**"
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Python and Poetry
+        uses: ./.github/actions/setup-python-poetry
+
+      - name: Install Dependencies
+        run: poetry install --all-extras
+
+      - name: Check Formatting with Black
+        run: poetry run black --check .
+
+      - name: Check Import Order with isort
+        run: poetry run isort --check .
+
+      - name: Check Types with Pyright
+        run: poetry run pyright
