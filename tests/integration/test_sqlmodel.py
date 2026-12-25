@@ -1,6 +1,7 @@
 from typing import Annotated
 
 import pytest
+from sqlalchemy import CheckConstraint
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Field, Session, SQLModel
 
@@ -11,13 +12,16 @@ from tests.integration.database.sqlmodel_tables import (
     LaterBusinessDraft,
     OverrideBusiness,
     OverrideBusinessDraft,
+    Owner,
 )
 
 
 class TestSQLModelPartialTable:
     """Test the SQLModel partial table integration."""
 
-    @pytest.mark.parametrize("column", ["city", "address", "region", "website", "phone"])
+    @pytest.mark.parametrize(
+        "column", ["city", "address", "region", "website", "phone", "owner_id", "founder_id"]
+    )
     def test_marked_column_nullable_only_on_partial(self, column: str) -> None:
         """Test that a marked column is nullable on the partial table alone."""
 
@@ -33,6 +37,19 @@ class TestSQLModelPartialTable:
 
         assert model.__table__.c.city.unique is True
         assert model.__table__.c.address.index is True
+
+    @pytest.mark.parametrize("model", [BusinessDraft, LaterBusinessDraft, Business])
+    def test_preserves_column_constraints(
+        self, model: type[BusinessDraft | LaterBusinessDraft | Business]
+    ) -> None:
+        """Test that every table keeps the base's foreign keys and checks."""
+
+        table = model.__table__
+        targets = {key.parent.name: key.column for key in table.foreign_keys}
+
+        assert targets == {"owner_id": Owner.__table__.c.owner_id, "founder_id": Owner.__table__.c.owner_id}
+        assert len(table.foreign_key_constraints) == 2
+        assert [type(item) for item in table.c.owner_id.constraints] == [CheckConstraint]
 
     def test_redeclared_field_overrides_base(self) -> None:
         """Test that a field redeclared on the partial table keeps its own options."""

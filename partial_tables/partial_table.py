@@ -1,10 +1,11 @@
+from collections.abc import Sequence
 from copy import deepcopy
 from itertools import chain
 from sys import modules
-from typing import Annotated, ClassVar, get_args, get_origin, get_type_hints
+from typing import Annotated, ClassVar, Optional, get_args, get_origin, get_type_hints
 
 from pydantic.fields import FieldInfo
-from sqlalchemy import Column, inspect
+from sqlalchemy import Column, Constraint, ForeignKey, inspect
 from sqlalchemy.orm import Mapped
 from sqlmodel.main import FieldInfoMetadata
 from typing_extensions import Format, get_annotations
@@ -83,41 +84,66 @@ class PartialSQLAlchemyMixin:
                 allow_null(name, columns[name])
 
 
+def get_schema_items(field: FieldInfo) -> list[Column[object] | ForeignKey | Constraint]:
+    """List the SQLAlchemy items a field gives its column."""
+
+    items: list[object] = []
+
+    for options in field.metadata:
+        if isinstance(options, FieldInfoMetadata):
+            items.append(options.sa_column)
+
+            if isinstance(options.sa_column_args, Sequence):
+                items.extend(options.sa_column_args)
+
+    return [item for item in items if isinstance(item, Column | ForeignKey | Constraint)]
+
+
 class PartialSQLModelMixin:
     """Base for SQLModel models that have partial tables."""
 
     model_fields: ClassVar[dict[str, FieldInfo]]
 
     def __init_subclass__(cls, **kwargs: object) -> None:
-        """Make the marked fields of a partial table nullable."""
+        """Give each table its own columns and make a partial table's marked ones nullable."""
 
-        if issubclass(cls, PartialTable):
-            annotations = dict(cls.__annotations__)
+        annotations = dict(get_annotations(cls, format=Format.FORWARDREF))
+        inherited = {name: field for name, field in cls.model_fields.items() if name not in annotations}
+        copied = {name for name, field in inherited.items() if get_schema_items(field)}
+        is_partial = issubclass(cls, PartialTable)
 
-            for name, annotation in get_type_hints(cls, include_extras=True).items():
-                if not is_partial_allowed(annotation):
-                    continue
+        for name, annotation in resolve_annotations(
+            cls, {*annotations, *inherited} if is_partial else copied
+        ).items():
+            is_nullable = is_partial and is_partial_allowed(annotation)
 
-                if name not in annotations:
-                    setattr(cls, name, deepcopy(cls.model_fields[name]))
+            if not is_nullable and name not in copied:
+                continue
 
-                field_type, *metadata = get_args(annotation)
-                metadata = deepcopy(metadata)
+            field_type, *metadata = (
+                get_args(annotation) if get_origin(annotation) is Annotated else (annotation,)
+            )
 
-                fields = [item for item in (cls.__dict__.get(name), *metadata) if isinstance(item, FieldInfo)]
+            default = inherited.get(name, cls.__dict__.get(name))
+            fields = [item for item in (default, *metadata) if isinstance(item, FieldInfo)]
+            items = {id(item): item._copy() for field in fields for item in get_schema_items(field)}
+
+            default, metadata, fields = deepcopy((default, metadata, fields), items)
+
+            if is_nullable:
+                field_type = Optional[field_type]
 
                 for options in chain.from_iterable(field.metadata for field in fields):
-                    if not isinstance(options, FieldInfoMetadata):
-                        continue
+                    if isinstance(options, FieldInfoMetadata):
+                        allow_null(
+                            name, options.sa_column if isinstance(options.sa_column, Column) else options
+                        )
 
-                    if isinstance(options.sa_column, Column):
-                        options.sa_column = options.sa_column._copy()
-                        allow_null(name, options.sa_column)
-                    else:
-                        allow_null(name, options)
+            if isinstance(default, FieldInfo):
+                setattr(cls, name, default)
 
-                annotations[name] = Annotated[field_type | None, *metadata]
+            annotations[name] = Annotated[field_type, *metadata] if metadata else field_type
 
-            cls.__annotations__ = annotations
+        cls.__annotations__ = annotations
 
         super().__init_subclass__(**kwargs)

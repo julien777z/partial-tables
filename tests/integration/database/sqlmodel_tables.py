@@ -1,9 +1,15 @@
 from typing import Annotated
 
-from sqlalchemy import Column, String
+from sqlalchemy import CheckConstraint, Column, ForeignKey, String
 from sqlmodel import Field, SQLModel
 
 from partial_tables import PartialAllowed, PartialSQLModelMixin, PartialTable
+
+
+class Owner(SQLModel, table=True):
+    """Owner of a business."""
+
+    owner_id: int = Field(primary_key=True)
 
 
 class SQLModelBusinessBase(PartialSQLModelMixin, SQLModel):
@@ -16,6 +22,13 @@ class SQLModelBusinessBase(PartialSQLModelMixin, SQLModel):
     region: Annotated[str, PartialAllowed()] = Field(nullable=False)
     website: Annotated[str, PartialAllowed()] = Field(sa_column=Column(String, nullable=False))
     phone: Annotated[str, PartialAllowed(), Field(nullable=False)]
+    owner_id: Annotated[int, PartialAllowed()] = Field(
+        sa_column=Column(
+            ForeignKey(Owner.__table__.c.owner_id), CheckConstraint("owner_id > 0"), nullable=False
+        )
+    )
+    founder_id: Annotated[int, PartialAllowed()] = Field(sa_column_args=[ForeignKey("owner.owner_id")])
+    slogan: str | None = Field(default=None, sa_column=Column(String))
 
 
 class BusinessDraft(SQLModelBusinessBase, PartialTable, table=True):
