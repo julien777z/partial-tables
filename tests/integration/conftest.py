@@ -1,18 +1,18 @@
 import asyncio
-import signal
+import subprocess
 import tempfile
-from collections.abc import Iterator
 from fcntl import LOCK_EX, flock
 from pathlib import Path
 from typing import Final
 import pytest
 import pytest_asyncio
-from pytest_docker.plugin import DockerComposeExecutor, Services
+from pytest_docker.plugin import Services
 from sqlalchemy_utils import database_exists, create_database
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy import Engine
 from tests.integration.database.sqlalchemy_tables import SQLAlchemyBusinessBase
 from tests.integration.database.sqlmodel_tables import SQLModelBusinessBase
+from tests.utils import clean_up_after_run
 
 STACK_NAME: Final[str] = "partial-tables-tests"
 STACK_LOCK_PATH: Final[Path] = Path(tempfile.gettempdir()) / f"{STACK_NAME}.lock"
@@ -27,27 +27,36 @@ def event_loop(request):
     loop.close()
 
 
+def remove_stack() -> None:
+    """Remove the stack's container, network and volume."""
+
+    subprocess.run(
+        ["docker", "compose", "--project-name", STACK_NAME, "down", "--volumes"],
+        check=True,
+        capture_output=True,
+        start_new_session=True,
+    )
+
+
 @pytest.fixture(scope="session")
-def docker_compose_project_name(docker_compose_command: str, docker_compose_file: str) -> Iterator[str]:
-    """Name the stack, removing what a killed run left and what this run starts."""
+def docker_compose_project_name(pytestconfig: pytest.Config) -> str:
+    """Name the stack, once no other run uses it and nothing of a killed run is left."""
 
-    stack = DockerComposeExecutor(docker_compose_command, docker_compose_file, STACK_NAME)
+    stack_lock = STACK_LOCK_PATH.open("w")
+    pytestconfig.add_cleanup(stack_lock.close)
 
-    with STACK_LOCK_PATH.open("w") as stack_lock:
-        flock(stack_lock, LOCK_EX)
+    flock(stack_lock, LOCK_EX)
 
-        stack.execute("down -v")
+    clean_up_after_run(pytestconfig.add_cleanup, remove_stack)
 
-        yield STACK_NAME
+    remove_stack()
 
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-
-        stack.execute("down -v")
+    return STACK_NAME
 
 
 @pytest.fixture(scope="session")
 def docker_cleanup() -> list[str]:
-    """Leave removing the stack to the project name's fixture."""
+    """Leave removing the stack to the run's own cleanup."""
 
     return []
 
