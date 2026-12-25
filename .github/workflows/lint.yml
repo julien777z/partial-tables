@@ -5,13 +5,6 @@ on:
   push:
     branches:
       - "**"
-    paths:
-      - "partial_tables/**"
-      - "tests/**"
-      - "pyproject.toml"
-      - "poetry.lock"
-      - ".github/workflows/lint.yml"
-      - ".github/actions/setup-python-poetry/**"
 
 jobs:
   lint:
