@@ -1,131 +1,116 @@
-import copy
-from typing import Annotated, Optional, get_args, get_origin, get_type_hints
+from copy import deepcopy
+from itertools import chain
+from typing import Annotated, ClassVar, get_args, get_origin, get_type_hints
+
+from pydantic.fields import FieldInfo
+from sqlalchemy import Column, inspect
+from sqlalchemy.orm import Mapped
+from sqlmodel.main import FieldInfoMetadata
+from typing_extensions import Format, get_annotations
 
 
 class PartialAllowed:
-    """Marker for fields that can be nullable"""
+    """Marker for fields that are nullable in partial tables."""
 
 
 class PartialTable:
-    """
-    Marker for tables that are Partial.
-
-    Any field that has the PartialAllowed() annotation will be nullable.
-    """
+    """Marker for tables whose PartialAllowed fields are nullable."""
 
 
-def _rewrite_with_optional(a: object) -> object:
-    origin = get_origin(a)
+def is_partial_allowed(annotation: object) -> bool:
+    """Report whether an annotation carries the PartialAllowed marker."""
 
-    if origin is Annotated:
-        base, *meta = get_args(a)
+    return get_origin(annotation) is Annotated and any(
+        isinstance(item, PartialAllowed) for item in get_args(annotation)[1:]
+    )
 
-        if any(isinstance(m, PartialAllowed) for m in meta):
-            return Annotated[Optional[base], *meta]
 
-        new_base = _rewrite_with_optional(base)
+def allow_null(name: str, options: Column[object] | FieldInfoMetadata) -> None:
+    """Make a marked column nullable."""
 
-        if new_base is not base:
-            return Annotated[new_base, *meta]
+    if options.primary_key is True:
+        raise ValueError(f"Column {name} is a primary key and cannot be nullable")
 
-        return a
+    options.nullable = True
 
-    args = get_args(a)
 
-    if not args:
-        return a
+def resolve_annotations(cls: type, names: set[str]) -> dict[str, object]:
+    """Resolve the annotations of the named attributes across a class and its bases."""
 
-    new_args = tuple(_rewrite_with_optional(x) for x in args)
+    resolved: dict[str, object] = {}
 
-    if new_args != args and origin is not None and hasattr(origin, "__class_getitem__"):
-        # Avoid passing a single-element tuple which would produce origin[(T,)].
-        param = new_args[0] if len(new_args) == 1 else new_args
+    for base in reversed(cls.__mro__):
+        annotations = {
+            name: annotation
+            for name, annotation in get_annotations(base, format=Format.FORWARDREF).items()
+            if name in names
+        }
+        namespace = {"__module__": base.__module__, "__annotations__": annotations}
 
-        return origin[param]  # type: ignore[index]
+        resolved |= get_type_hints(
+            type(base.__name__, (), namespace), localns=dict(vars(base)), include_extras=True
+        )
 
-    return a
+    return resolved
 
 
 class PartialSQLAlchemyMixin:
-    """
-    Base class for all partial tables.
+    """Base for SQLAlchemy models that have partial tables."""
 
-    Any class that sub-classes this base class will have all fields that have the PartialAllowed() annotation set to nullable.
-    """
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        """Make the marked columns of a partial table nullable."""
 
-    def __init_subclass__(cls, **kwargs):
-        if not issubclass(cls, PartialTable):
-            super().__init_subclass__(**kwargs)
-            return
-
-        type_hints = get_type_hints(cls, include_extras=True)
-        raw_annotations = dict(getattr(cls, "__annotations__", {}))
-        updated_nullable_names: list[str] = []
-
-        for name, ann in type_hints.items():
-            new_ann = _rewrite_with_optional(ann)
-
-            if new_ann is not ann:
-                raw_annotations[name] = new_ann
-                updated_nullable_names.append(name)
-
-        if raw_annotations:
-            cls.__annotations__ = raw_annotations
-
-        # Run Declarative mapping so that __table__ / columns are available
         super().__init_subclass__(**kwargs)
 
-        # After mapping, mutate only the nullability of the actual Column objects.
-        # This preserves other column options (unique, index, defaults, etc.).
-        if updated_nullable_names:
-            table = getattr(cls, "__table__", None)
+        mapper = inspect(cls, raiseerr=False)
 
-            if table is None:
-                raise ValueError("__table__ is not available")
+        if mapper is None or not issubclass(cls, PartialTable):
+            return
 
-            for name in updated_nullable_names:
-                col = table.c[name]
+        columns = {
+            name: column
+            for name, column in mapper.columns.items()
+            if mapper.local_table.c.contains_column(column)
+        }
 
-                if col is None:
-                    raise ValueError(f"Column {name} is not available")
+        for name, annotation in resolve_annotations(cls, set(columns)).items():
+            field = get_args(annotation)[0] if get_origin(annotation) is Mapped else annotation
 
-                if col.primary_key:
-                    raise ValueError(f"Column {name} is a primary key and cannot be nullable")
-
-                col.nullable = True  # type: ignore[attr-defined]
+            if is_partial_allowed(field):
+                allow_null(name, columns[name])
 
 
 class PartialSQLModelMixin:
-    """
-    Base class for SQLModel partial tables.
-    Converts fields marked with PartialAllowed() to Optional[...] so SQLModel
-    derives NULL columns while preserving the field's other column options.
-    """
+    """Base for SQLModel models that have partial tables."""
 
-    def __init_subclass__(cls, **kwargs):
-        if not issubclass(cls, PartialTable):
-            super().__init_subclass__(**kwargs)
-            return
+    model_fields: ClassVar[dict[str, FieldInfo]]
 
-        type_hints = get_type_hints(cls, include_extras=True)
-        raw_annotations = dict(getattr(cls, "__annotations__", {}))
-        inherited_fields = getattr(cls, "model_fields", {})
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        """Make the marked fields of a partial table nullable."""
 
-        for name, ann in type_hints.items():
-            new_ann = _rewrite_with_optional(ann)
+        if issubclass(cls, PartialTable):
+            annotations = dict(cls.__annotations__)
 
-            if new_ann is not ann:
-                raw_annotations[name] = new_ann
+            for name, annotation in get_type_hints(cls, include_extras=True).items():
+                if not is_partial_allowed(annotation):
+                    continue
 
-                # A field the partial table declares itself is already its own
-                # and is kept as-is. An inherited field is shared with the
-                # non-partial sibling table, so give the partial table its own
-                # copy to stop SQLModel from mutating a Column shared between
-                # the two tables (which would strip options like unique/index).
-                if name not in cls.__dict__:
-                    setattr(cls, name, copy.deepcopy(inherited_fields[name]))
+                if name not in annotations:
+                    setattr(cls, name, deepcopy(cls.model_fields[name]))
 
-        if raw_annotations:
-            cls.__annotations__ = raw_annotations
+                field_type, *metadata = get_args(annotation)
+                metadata = deepcopy(metadata)
+
+                fields = [item for item in (cls.__dict__.get(name), *metadata) if isinstance(item, FieldInfo)]
+
+                for options in chain.from_iterable(field.metadata for field in fields):
+                    if isinstance(options, FieldInfoMetadata):
+                        allow_null(
+                            name, options.sa_column if isinstance(options.sa_column, Column) else options
+                        )
+
+                annotations[name] = Annotated[field_type | None, *metadata]
+
+            cls.__annotations__ = annotations
 
         super().__init_subclass__(**kwargs)

@@ -1,48 +1,54 @@
 from typing import Annotated
 
+from sqlalchemy import Column, String
 from sqlmodel import Field, SQLModel
 
 from partial_tables import PartialAllowed, PartialSQLModelMixin, PartialTable
 
-__all__ = [
-    "SQLModelBusinessBase",
-    "BusinessDraft",
-    "Business",
-    "OverrideBusinessBase",
-    "OverrideBusinessDraft",
-    "OverrideBusiness",
-]
-
 
 class SQLModelBusinessBase(PartialSQLModelMixin, SQLModel):
-    """Base model shared by both tables."""
+    """Fields shared by both business tables."""
 
     business_id: int = Field(primary_key=True, sa_column_kwargs={"autoincrement": True})
     business_name: str
     city: Annotated[str, PartialAllowed()] = Field(unique=True)
     address: Annotated[str, PartialAllowed()] = Field(index=True)
+    region: Annotated[str, PartialAllowed()] = Field(nullable=False)
+    website: Annotated[str, PartialAllowed()] = Field(sa_column=Column(String, nullable=False))
+    phone: Annotated[str, PartialAllowed(), Field(nullable=False)]
 
 
 class BusinessDraft(SQLModelBusinessBase, PartialTable, table=True):
+    """Partial business table."""
+
     __tablename__ = "business_draft"
 
 
 class Business(SQLModelBusinessBase, table=True):
+    """Complete business table."""
+
     __tablename__ = "business"
 
 
 class OverrideBusinessBase(PartialSQLModelMixin, SQLModel):
-    """Base model whose partial table redeclares one of its fields."""
+    """Fields the partial table redeclares."""
 
     business_id: int = Field(primary_key=True, sa_column_kwargs={"autoincrement": True})
     city: Annotated[str, PartialAllowed()] = Field(unique=True)
+    address: Annotated[str, PartialAllowed()] = Field(unique=True)
 
 
 class OverrideBusinessDraft(OverrideBusinessBase, PartialTable, table=True):
+    """Partial table with its own fields."""
+
     __tablename__ = "override_business_draft"
 
     city: Annotated[str, PartialAllowed()] = Field(index=True)
+    address: Annotated[str, PartialAllowed()]
+    note: Annotated[str, PartialAllowed()]
 
 
 class OverrideBusiness(OverrideBusinessBase, table=True):
+    """Complete table with the base's fields."""
+
     __tablename__ = "override_business"

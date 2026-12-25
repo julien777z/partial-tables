@@ -1,23 +1,17 @@
 from typing import Annotated
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from partial_tables import PartialSQLAlchemyMixin, PartialAllowed, PartialTable
 
-__all__ = [
-    "SQLAlchemyBusinessBase",
-    "BusinessBase",
-    "BusinessDraft",
-    "Business",
-]
+from sqlalchemy import ARRAY, ForeignKey, String
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from partial_tables import PartialAllowed, PartialSQLAlchemyMixin, PartialTable
 
 
 class SQLAlchemyBusinessBase(DeclarativeBase):
-    """Base class for all business models."""
-
-    __abstract__ = True
+    """Declarative base of the SQLAlchemy tables."""
 
 
 class BusinessBase(PartialSQLAlchemyMixin, SQLAlchemyBusinessBase):
-    """Base class for all business models."""
+    """Columns shared by both business tables."""
 
     __abstract__ = True
 
@@ -25,11 +19,43 @@ class BusinessBase(PartialSQLAlchemyMixin, SQLAlchemyBusinessBase):
     business_name: Mapped[str] = mapped_column()
     city: Mapped[Annotated[str, PartialAllowed()]] = mapped_column(unique=True)
     address: Mapped[Annotated[str, PartialAllowed()]] = mapped_column(index=True)
+    region: Mapped[Annotated[str, PartialAllowed()]] = mapped_column("region_code")
+    tags: Mapped[list[Annotated[str, PartialAllowed()]]] = mapped_column(ARRAY(String))
 
 
-class BusinessDraft(BusinessBase, PartialTable):
+class DraftBase(BusinessBase, PartialTable):
+    """Abstract base of the partial tables."""
+
+    __abstract__ = True
+
+
+class BusinessDraft(DraftBase):
+    """Partial business table."""
+
     __tablename__ = "business_draft"
+
+    reviews: Mapped[list["DraftReview"]] = relationship()
+
+
+class DraftReview(SQLAlchemyBusinessBase):
+    """Review of a business draft."""
+
+    __tablename__ = "draft_review"
+
+    review_id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("business_draft.business_id"))
 
 
 class Business(BusinessBase):
+    """Complete business table."""
+
     __tablename__ = "business"
+
+
+class FranchiseDraft(Business, PartialTable):
+    """Partial table joined to the complete business table."""
+
+    __tablename__ = "franchise_draft"
+
+    business_id: Mapped[int] = mapped_column(ForeignKey("business.business_id"), primary_key=True)
+    franchisor: Mapped[Annotated[str, PartialAllowed()]] = mapped_column()
