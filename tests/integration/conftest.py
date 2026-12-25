@@ -33,7 +33,6 @@ def remove_stack() -> None:
     subprocess.run(
         ["docker", "compose", "--project-name", STACK_NAME, "down", "--volumes"],
         check=True,
-        capture_output=True,
         start_new_session=True,
     )
 
