@@ -13,6 +13,8 @@ from tests.integration.database.sqlmodel_tables import (
     OverrideBusiness,
     OverrideBusinessDraft,
     Owner,
+    RegionalBusiness,
+    RegionalBusinessDraft,
 )
 
 
@@ -28,6 +30,14 @@ class TestSQLModelPartialTable:
         assert BusinessDraft.__table__.c[column].nullable is True
         assert LaterBusinessDraft.__table__.c[column].nullable is True
         assert Business.__table__.c[column].nullable is False
+
+    @pytest.mark.parametrize("column", ["city", "website"])
+    def test_second_base_markers_apply(self, column: str) -> None:
+        """Test that a table with several bases applies the markers of each."""
+
+        assert RegionalBusinessDraft.__table__.c[column].nullable is True
+        assert RegionalBusiness.__table__.c[column].nullable is False
+        assert RegionalBusinessDraft.__table__.c.region.nullable is False
 
     @pytest.mark.parametrize("model", [BusinessDraft, LaterBusinessDraft, Business])
     def test_preserves_column_options(

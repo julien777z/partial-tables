@@ -55,6 +55,7 @@ class OverrideBusinessBase(PartialSQLModelMixin, SQLModel):
     business_id: int = Field(primary_key=True, sa_column_kwargs={"autoincrement": True})
     city: Annotated[str, PartialAllowed()] = Field(unique=True)
     address: Annotated[str, PartialAllowed()] = Field(unique=True)
+    website: Annotated[str, PartialAllowed()] = Field(sa_column=Column(String, nullable=False))
 
 
 class OverrideBusinessDraft(OverrideBusinessBase, PartialTable, table=True):
@@ -71,3 +72,21 @@ class OverrideBusiness(OverrideBusinessBase, table=True):
     """Complete table with the base's fields."""
 
     __tablename__ = "override_business"
+
+
+class RegionBase(SQLModel):
+    """Fields of a second base."""
+
+    region: str
+
+
+class RegionalBusinessDraft(RegionBase, OverrideBusinessBase, PartialTable, table=True):
+    """Partial table with two bases."""
+
+    __tablename__ = "regional_business_draft"
+
+
+class RegionalBusiness(RegionBase, OverrideBusinessBase, table=True):
+    """Complete table with two bases."""
+
+    __tablename__ = "regional_business"

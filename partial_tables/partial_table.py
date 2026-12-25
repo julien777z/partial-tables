@@ -2,11 +2,12 @@ from collections.abc import Sequence
 from copy import deepcopy
 from itertools import chain
 from sys import modules
-from typing import Annotated, ClassVar, Optional, get_args, get_origin, get_type_hints
+from typing import Annotated, Optional, get_args, get_origin, get_type_hints
 
 from pydantic.fields import FieldInfo
 from sqlalchemy import Column, Constraint, ForeignKey, inspect
 from sqlalchemy.orm import Mapped
+from sqlmodel import SQLModel
 from sqlmodel.main import FieldInfoMetadata
 from typing_extensions import Format, get_annotations
 
@@ -102,13 +103,18 @@ def get_schema_items(field: FieldInfo) -> list[Column[object] | ForeignKey | Con
 class PartialSQLModelMixin:
     """Base for SQLModel models that have partial tables."""
 
-    model_fields: ClassVar[dict[str, FieldInfo]]
-
     def __init_subclass__(cls, **kwargs: object) -> None:
         """Give each table its own columns and make a partial table's marked ones nullable."""
 
         annotations = dict(get_annotations(cls, format=Format.FORWARDREF))
-        inherited = {name: field for name, field in cls.model_fields.items() if name not in annotations}
+        inherited = {
+            name: field
+            for base in reversed(cls.__bases__)
+            if issubclass(base, SQLModel)
+            for name, field in base.model_fields.items()
+            if name not in annotations
+        }
+
         copied = {name for name, field in inherited.items() if get_schema_items(field)}
         is_partial = issubclass(cls, PartialTable)
 
