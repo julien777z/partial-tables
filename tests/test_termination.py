@@ -36,7 +36,17 @@ class TestTermination:
         module.write_text(TERMINATED_RUN_MODULE)
 
         result = subprocess.run(
-            [sys.executable, "-m", "pytest", "-s", "-p", "tests.conftest", "-p", "no:cacheprovider", str(module)],
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-s",
+                "-p",
+                "tests.conftest",
+                "-p",
+                "no:cacheprovider",
+                str(module),
+            ],
             capture_output=True,
             text=True,
             cwd=pytestconfig.rootpath,
