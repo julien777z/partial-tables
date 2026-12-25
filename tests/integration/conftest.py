@@ -1,15 +1,21 @@
 import asyncio
-import time
+import subprocess
+import tempfile
+from fcntl import LOCK_EX, flock
+from pathlib import Path
 from typing import Final
 import pytest
 import pytest_asyncio
+from pytest_docker.plugin import Services
 from sqlalchemy_utils import database_exists, create_database
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy import Engine
 from tests.integration.database.sqlalchemy_tables import SQLAlchemyBusinessBase
 from tests.integration.database.sqlmodel_tables import SQLModelBusinessBase
+from tests.utils import clean_up_after_run
 
-DATABASE_CONNECTION_MAX_TRIES: Final[int] = 10
+STACK_NAME: Final[str] = "partial-tables-tests"
+STACK_LOCK_PATH: Final[Path] = Path(tempfile.gettempdir()) / f"{STACK_NAME}.lock"
 
 
 @pytest_asyncio.fixture(scope="session")
@@ -21,16 +27,37 @@ def event_loop(request):
     loop.close()
 
 
-@pytest_asyncio.fixture(scope="session", autouse=True)
-def start_docker_services(docker_services):
-    """Start the Docker services."""
+def remove_stack() -> None:
+    """Remove the stack's container, network and volume."""
+
+    subprocess.run(
+        ["docker", "compose", "--project-name", STACK_NAME, "down", "--volumes"],
+        check=True,
+        start_new_session=True,
+    )
 
 
-@pytest.fixture(scope="session", autouse=True)
-def docker_setup():
-    """Stop the stack before starting a new one."""
+@pytest.fixture(scope="session")
+def docker_compose_project_name(pytestconfig: pytest.Config) -> str:
+    """Name the stack, once no other run uses it and nothing of a killed run is left."""
 
-    return ["down -v", "up --build -d"]
+    stack_lock = STACK_LOCK_PATH.open("w")
+    pytestconfig.add_cleanup(stack_lock.close)
+
+    flock(stack_lock, LOCK_EX)
+
+    clean_up_after_run(pytestconfig.add_cleanup, remove_stack)
+
+    remove_stack()
+
+    return STACK_NAME
+
+
+@pytest.fixture(scope="session")
+def docker_cleanup() -> list[str]:
+    """Leave removing the stack to the run's own cleanup."""
+
+    return []
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -40,26 +67,11 @@ def sqlalchemy_connect_url() -> str:
     return "postgresql://admin:admin123@localhost:5433/partial_table"
 
 
-@pytest.fixture(scope="session", autouse=True)
-def wait_for_database(sqlalchemy_connect_url: str) -> None:
-    """Wait for the database to be ready."""
-
-    tries_remaining = DATABASE_CONNECTION_MAX_TRIES
-
-    while not database_exists(sqlalchemy_connect_url):
-        tries_remaining -= 1
-
-        if not tries_remaining:
-            raise RuntimeError("Failed to connect to the database")
-
-        time.sleep(1)
-
-
 @pytest.fixture(scope="function")
 def create_session(
     engine: Engine,
     sqlalchemy_connect_url: str,
-    wait_for_database,
+    docker_services: Services,
 ) -> Session:
     """Create the database and tables."""
 
