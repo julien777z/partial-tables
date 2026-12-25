@@ -1,4 +1,5 @@
 import asyncio
+import signal
 import tempfile
 from collections.abc import Iterator
 from fcntl import LOCK_EX, flock
@@ -38,6 +39,8 @@ def docker_compose_project_name(docker_compose_command: str, docker_compose_file
         stack.execute("down -v")
 
         yield STACK_NAME
+
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
         stack.execute("down -v")
 
