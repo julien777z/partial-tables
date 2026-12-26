@@ -1,94 +1,90 @@
+from typing import Annotated
+
 import pytest
-from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-
+from partial_tables import PartialAllowed, PartialSQLAlchemyMixin, PartialTable
 from tests.integration.database.sqlalchemy_tables import (
-    BusinessDraft,
     Business,
+    BusinessApplication,
+    BusinessDraft,
+    DecoratedDraft,
+    FranchiseDraft,
 )
 
 
 class TestSQLAlchemyPartialTable:
     """Test the SQLAlchemy partial table integration."""
 
-    def _create_business(
-        self,
-        model: type[Business],
-        sqlalchemy_session: Session,
-        **kwargs,
-    ) -> None:
-        """Create a business."""
+    @pytest.mark.parametrize("column", ["city", "address", "region_code"])
+    def test_marked_column_nullable_only_on_partial(self, column: str) -> None:
+        """Test that a marked column is nullable on the partial table alone."""
 
-        sqlalchemy_session.add(model(**kwargs))
+        assert BusinessDraft.__table__.c[column].nullable is True
+        assert Business.__table__.c[column].nullable is False
+
+    def test_marked_list_element_keeps_column_required(self) -> None:
+        """Test that a marker on a list's element leaves the column required."""
+
+        assert BusinessDraft.__table__.c.tags.nullable is False
+
+    def test_joined_partial_table_changes_only_its_own_columns(self) -> None:
+        """Test that a joined partial table leaves its parent's columns required."""
+
+        assert FranchiseDraft.__table__.c.franchisor.nullable is True
+        assert Business.__table__.c.city.nullable is False
+
+    def test_partial_model_keeps_shared_table_required(self) -> None:
+        """Test that a partial model stored in a complete table leaves that table's columns required."""
+
+        assert BusinessApplication.__table__ is Business.__table__
+        assert Business.__table__.c.applicant.nullable is True
+        assert Business.__table__.c.city.nullable is False
+
+    def test_table_mapped_by_decorator_is_partial(self) -> None:
+        """Test that a partial table mapped after its class exists has nullable marked columns."""
+
+        assert DecoratedDraft.__table__.c.city.nullable is True
+
+    @pytest.mark.parametrize("model", [BusinessDraft, Business])
+    def test_preserves_column_options(self, model: type[BusinessDraft | Business]) -> None:
+        """Test that both tables keep the base's column options."""
+
+        assert model.__table__.c.city.unique is True
+        assert model.__table__.c.address.index is True
+
+    def test_marked_primary_key_raises(self) -> None:
+        """Test that a primary key cannot be marked."""
+
+        class Base(DeclarativeBase):
+            """Declarative base of the rejected table."""
+
+        with pytest.raises(ValueError, match="business_id is a primary key"):
+
+            class Draft(PartialSQLAlchemyMixin, Base, PartialTable):
+                """Partial table with a marked primary key."""
+
+                __tablename__ = "draft"
+
+                business_id: Mapped[Annotated[int, PartialAllowed()]] = mapped_column(primary_key=True)
+
+    def test_partial_table_stores_missing_fields(self, sqlalchemy_session: Session) -> None:
+        """Test that the partial table stores a business without its marked fields."""
+
+        sqlalchemy_session.add(BusinessDraft(business_id=1, business_name="Business 1", tags=[]))
         sqlalchemy_session.commit()
 
-    def test_columns_nullable_flags(self):
-        """Columns should reflect nullability based on PartialAllowed markers."""
-
-        draft_cols = {c.name: c for c in BusinessDraft.__table__.columns}
-        full_cols = {c.name: c for c in Business.__table__.columns}
-
-        assert draft_cols["city"].nullable is True
-        assert draft_cols["address"].nullable is True
-
-        assert full_cols["city"].nullable is False
-        assert full_cols["address"].nullable is False
-
-    def test_preserves_column_attributes_on_partial(self):
-        """Ensure attributes like unique/index are preserved on Partial tables."""
-
-        draft_cols = {c.name: c for c in BusinessDraft.__table__.columns}
-        full_cols = {c.name: c for c in Business.__table__.columns}
-
-        assert draft_cols["city"].unique is True
-        assert draft_cols["address"].index is True
-
-        # Also ensure the non-partial table still has the same attributes
-        assert full_cols["city"].unique is True
-        assert full_cols["address"].index is True
-
-    def test_partial_table_nullable(self, sqlalchemy_session: Session):
-        """Test that the SQLAlchemy partial table allows nullable fields."""
-
-        self._create_business(
-            BusinessDraft,
-            sqlalchemy_session,
-            business_id=1,
-            business_name="Business 1",
-        )
-
-        business = sqlalchemy_session.get(BusinessDraft, 1)
+        business = sqlalchemy_session.get_one(BusinessDraft, 1)
 
         assert business.business_name == "Business 1"
         assert business.city is None
         assert business.address is None
 
-    def test_partial_table_raises(self, sqlalchemy_session: Session):
-        """Test that the SQLAlchemy partial table does not allow to create a business without required fields."""
+    def test_complete_table_rejects_missing_fields(self, sqlalchemy_session: Session) -> None:
+        """Test that the complete table refuses a business without its marked fields."""
+
+        sqlalchemy_session.add(Business(business_id=2, business_name="Business 2", tags=[]))
 
         with pytest.raises(IntegrityError):
-            self._create_business(
-                Business,
-                sqlalchemy_session,
-                business_id=2,
-                business_name="Business 2",
-            )
-
-    def test_partial_table_required_fields(self, sqlalchemy_session: Session):
-        """Test that the SQLAlchemy partial table has the required fields."""
-
-        self._create_business(
-            Business,
-            sqlalchemy_session,
-            business_id=3,
-            business_name="Business 3",
-            city="City 3",
-            address="Address 3",
-        )
-
-        business = sqlalchemy_session.get(Business, 3)
-
-        assert business.business_name == "Business 3"
-        assert business.city == "City 3"
-        assert business.address == "Address 3"
+            sqlalchemy_session.commit()
