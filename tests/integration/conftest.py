@@ -1,6 +1,5 @@
 import asyncio
 import subprocess
-import tempfile
 from fcntl import LOCK_EX, flock
 from pathlib import Path
 from typing import Final
@@ -12,10 +11,10 @@ from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy import Engine
 from tests.integration.database.sqlalchemy_tables import SQLAlchemyBusinessBase
 from tests.integration.database.sqlmodel_tables import SQLModelBusinessBase
-from tests.utils import clean_up_after_run
+from tests.utils import clean_up_after_run, hold_stop_signals
 
 STACK_NAME: Final[str] = "partial-tables-tests"
-STACK_LOCK_PATH: Final[Path] = Path(tempfile.gettempdir()) / f"{STACK_NAME}.lock"
+STACK_LOCK_PATH: Final[Path] = Path("/tmp") / f"{STACK_NAME}.lock"
 
 
 @pytest_asyncio.fixture(scope="session")
@@ -27,19 +26,25 @@ def event_loop(request):
     loop.close()
 
 
-def remove_stack() -> None:
-    """Remove the stack's container, network and volume."""
+def run_compose(*arguments: str) -> None:
+    """Run a Compose command on the stack, out of reach of signals sent to this run's process group."""
 
     subprocess.run(
-        ["docker", "compose", "--project-name", STACK_NAME, "down", "--volumes"],
+        ["docker", "compose", "--project-name", STACK_NAME, *arguments],
         check=True,
         start_new_session=True,
     )
 
 
+def remove_stack() -> None:
+    """Remove the stack's container, network and volume."""
+
+    run_compose("down", "--volumes")
+
+
 @pytest.fixture(scope="session")
-def docker_compose_project_name(pytestconfig: pytest.Config) -> str:
-    """Name the stack, once no other run uses it and nothing of a killed run is left."""
+def docker_compose_project_name(pytestconfig: pytest.Config, docker_compose_file: str) -> str:
+    """Create the stack, once no other run uses it and nothing of a killed run is left, and name it."""
 
     stack_lock = STACK_LOCK_PATH.open("w")
     pytestconfig.add_cleanup(stack_lock.close)
@@ -49,6 +54,12 @@ def docker_compose_project_name(pytestconfig: pytest.Config) -> str:
     clean_up_after_run(pytestconfig.add_cleanup, remove_stack)
 
     remove_stack()
+
+    run_compose("--file", docker_compose_file, "pull", "--policy", "missing")
+
+    # Docker goes on creating what an interrupted client asked for, after the cleanup has looked for it.
+    with hold_stop_signals():
+        run_compose("--file", docker_compose_file, "create")
 
     return STACK_NAME
 
