@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, ClassVar
 
 from pydantic import AfterValidator
 from sqlalchemy import CheckConstraint, Column, ForeignKey, String
@@ -15,6 +15,8 @@ class Owner(SQLModel, table=True):
 
 class SQLModelBusinessBase(PartialSQLModelMixin, SQLModel):
     """Fields shared by both business tables."""
+
+    display_name: ClassVar["UnavailableType"]
 
     business_id: int = Field(primary_key=True, sa_column_kwargs={"autoincrement": True})
     business_name: str
@@ -77,18 +79,22 @@ class OverrideBusiness(OverrideBusinessBase, table=True):
     __tablename__ = "override_business"
 
 
-class ContactMixin(PartialTable):
+class ContactMixin:
     """Marked fields of a base that is not a model."""
 
     email: Annotated[str, PartialAllowed()]
-    support_id: Annotated[
-        int,
-        PartialAllowed(),
-        Field(sa_column=Column(ForeignKey(Owner.__table__.c.owner_id), nullable=False)),
-    ]
+    support_id: Annotated[int, PartialAllowed()] = Field(
+        sa_column=Column(ForeignKey(Owner.__table__.c.owner_id), nullable=False)
+    )
 
 
-class ContactDraft(ContactMixin, SQLModelBusinessBase, table=True):
+class Contact(ContactMixin, SQLModelBusinessBase, table=True):
+    """Complete table with fields from a base that is not a model."""
+
+    __tablename__ = "contact"
+
+
+class ContactDraft(ContactMixin, SQLModelBusinessBase, PartialTable, table=True):
     """Partial table with fields from a base that is not a model."""
 
     __tablename__ = "contact_draft"
@@ -110,3 +116,21 @@ class RegionalBusiness(RegionBase, OverrideBusinessBase, table=True):
     """Complete table with two bases."""
 
     __tablename__ = "regional_business"
+
+
+class LocalizedMixin:
+    """Redeclared field of a base that is not a model."""
+
+    city: int = Field(index=True)
+
+
+class LocalizedBusinessDraft(LocalizedMixin, SQLModelBusinessBase, PartialTable, table=True):
+    """Partial table whose field a base that is not a model redeclares."""
+
+    __tablename__ = "localized_business_draft"
+
+
+class LocalizedBusiness(LocalizedMixin, SQLModelBusinessBase, table=True):
+    """Complete table whose field a base that is not a model redeclares."""
+
+    __tablename__ = "localized_business"

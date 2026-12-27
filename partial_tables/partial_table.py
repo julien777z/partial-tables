@@ -1,15 +1,15 @@
-from collections.abc import Iterable, Mapping, Sequence
-from copy import deepcopy
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from sys import modules
-from typing import Annotated, Optional, get_args, get_origin, get_type_hints
+from typing import Annotated, Optional, cast, get_args, get_origin, get_type_hints
 
+from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from sqlalchemy import Column, Constraint, ForeignKey
 from sqlalchemy.event import listens_for
 from sqlalchemy.orm import Mapped, Mapper
-from sqlmodel import SQLModel
 from sqlmodel.main import FieldInfoMetadata
-from typing_extensions import Format, get_annotations
+from typing_extensions import Format, TypeForm, get_annotations
 
 
 class PartialAllowed:
@@ -80,26 +80,30 @@ def allow_marked_nulls(mapper: Mapper[object], cls: type) -> None:
             allow_null(name, columns[name])
 
 
-def copy_schema_items(fields: Iterable[FieldInfo]) -> dict[int, Column[object] | ForeignKey | Constraint]:
-    """Copy the SQLAlchemy items the fields give their columns, keyed by each original's identity."""
+def copy_schema_item(item: object) -> object:
+    """Copy a SQLAlchemy item so that a table can own it."""
 
-    items: dict[int, object] = {}
+    return item._copy() if isinstance(item, Column | ForeignKey | Constraint) else item
 
-    for field in fields:
-        for options in field.metadata:
-            if isinstance(options, FieldInfoMetadata):
-                arguments = options.sa_column_args if isinstance(options.sa_column_args, Sequence) else ()
-                items |= {id(item): item for item in (options.sa_column, *arguments)}
 
-    return {
-        identity: item._copy()
-        for identity, item in items.items()
-        if isinstance(item, Column | ForeignKey | Constraint)
-    }
+def copy_column_options(options: FieldInfoMetadata) -> FieldInfoMetadata:
+    """Copy a field's column options with SQLAlchemy items no table owns."""
+
+    copied = replace(options)
+
+    if isinstance(options.sa_column, Column):
+        copied.sa_column = options.sa_column._copy()
+
+    if isinstance(options.sa_column_args, Sequence):
+        copied.sa_column_args = [copy_schema_item(item) for item in options.sa_column_args]
+
+    return copied
 
 
 def allow_null_field(name: str, field: FieldInfo) -> None:
-    """Make the column a marked field describes nullable."""
+    """Make a marked field and its column nullable."""
+
+    field.annotation = cast(TypeForm[object], Optional[field.annotation])
 
     for options in field.metadata:
         if not isinstance(options, FieldInfoMetadata):
@@ -114,61 +118,26 @@ def allow_null_field(name: str, field: FieldInfo) -> None:
             options.sa_column_kwargs = {**options.sa_column_kwargs, "nullable": True}
 
 
-class PartialSQLModelMixin:
+class PartialSQLModelMixin(BaseModel):
     """Base for SQLModel models that have partial tables."""
 
-    def __init_subclass__(cls, **kwargs: object) -> None:
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: object) -> None:
         """Give each table its own columns and make a partial table's marked ones nullable."""
 
-        annotations = dict(get_annotations(cls, format=Format.FORWARDREF))
-        is_partial = issubclass(cls, PartialTable)
-        inherited = {
-            name: field
-            for base in reversed(cls.__bases__)
-            if issubclass(base, SQLModel)
-            for name, field in base.model_fields.items()
-            if name not in annotations
-        }
+        super().__pydantic_init_subclass__(**kwargs)
 
-        for name, field in inherited.items():
-            items = copy_schema_items([field])
-            is_nullable = is_partial and any(isinstance(item, PartialAllowed) for item in field.metadata)
+        for field in cls.model_fields.values():
+            field.metadata = [
+                copy_column_options(item) if isinstance(item, FieldInfoMetadata) else item
+                for item in field.metadata
+            ]
 
-            if not items and not is_nullable:
-                continue
+        if not issubclass(cls, PartialTable):
+            return
 
-            copied = deepcopy(field, items)
-            annotations[name] = copied.annotation
+        for name, field in cls.model_fields.items():
+            if any(isinstance(item, PartialAllowed) for item in field.metadata):
+                allow_null_field(name, field)
 
-            if is_nullable:
-                allow_null_field(name, copied)
-                annotations[name] = Optional[copied.annotation]
-
-            setattr(cls, name, copied)
-
-        if is_partial:
-            declared = {
-                name for base in cls.__mro__ for name in get_annotations(base, format=Format.FORWARDREF)
-            }
-
-            for name, annotation in resolve_annotations(cls, declared - inherited.keys()).items():
-                if not is_partial_allowed(annotation):
-                    continue
-
-                field_type, *metadata = get_args(annotation)
-                default = getattr(cls, name, None)
-                fields = [item for item in (default, *metadata) if isinstance(item, FieldInfo)]
-
-                default, metadata, fields = deepcopy((default, metadata, fields), copy_schema_items(fields))
-
-                for field in fields:
-                    allow_null_field(name, field)
-
-                if isinstance(default, FieldInfo):
-                    setattr(cls, name, default)
-
-                annotations[name] = Annotated[Optional[field_type], *metadata]
-
-        cls.__annotations__ = annotations
-
-        super().__init_subclass__(**kwargs)
+        cls.model_rebuild(force=True)

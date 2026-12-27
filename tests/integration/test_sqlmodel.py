@@ -9,8 +9,11 @@ from partial_tables import PartialAllowed, PartialSQLModelMixin, PartialTable
 from tests.integration.database.sqlmodel_tables import (
     Business,
     BusinessDraft,
+    Contact,
     ContactDraft,
     LaterBusinessDraft,
+    LocalizedBusiness,
+    LocalizedBusinessDraft,
     OverrideBusiness,
     OverrideBusinessDraft,
     Owner,
@@ -39,13 +42,14 @@ class TestSQLModelPartialTable:
         assert RegionalBusinessDraft.__table__.c[column].nullable is True
         assert RegionalBusiness.__table__.c[column].nullable is False
 
-    def test_non_model_base_markers_apply(self) -> None:
-        """Test that a partial table applies the markers of a base that is not a model."""
+    @pytest.mark.parametrize(("model", "nullable"), [(ContactDraft, True), (Contact, False)])
+    def test_non_model_base_fields_apply(self, model: type[ContactDraft | Contact], nullable: bool) -> None:
+        """Test that tables apply the markers and options of a base that is not a model."""
 
-        columns = ContactDraft.__table__.c
+        columns = model.__table__.c
 
-        assert columns.email.nullable is True
-        assert columns.support_id.nullable is True
+        assert columns.email.nullable is nullable
+        assert columns.support_id.nullable is nullable
         assert columns.support_id.references(Owner.__table__.c.owner_id)
 
     @pytest.mark.parametrize("model", [BusinessDraft, Business])
@@ -89,6 +93,16 @@ class TestSQLModelPartialTable:
         assert (draft.address.nullable, draft.address.unique) == (True, False)
         assert (full.city.nullable, full.city.unique) == (False, True)
         assert (full.address.nullable, full.address.unique) == (False, True)
+
+    @pytest.mark.parametrize("model", [LocalizedBusinessDraft, LocalizedBusiness])
+    def test_non_model_base_overrides_field(
+        self, model: type[LocalizedBusinessDraft | LocalizedBusiness]
+    ) -> None:
+        """Test that a field a base that is not a model redeclares keeps that base's options."""
+
+        city = model.__table__.c.city
+
+        assert (city.type.python_type, city.index, city.nullable) == (int, True, False)
 
     def test_field_new_on_partial_table_is_nullable(self) -> None:
         """Test that a marked field only the partial table declares is nullable."""
