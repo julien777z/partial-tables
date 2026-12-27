@@ -1,6 +1,7 @@
 from typing import Annotated
 
 import pytest
+from sqlalchemy import Column, Integer, Table
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -17,7 +18,7 @@ from tests.integration.database.sqlalchemy_tables import (
 class TestSQLAlchemyPartialTable:
     """Test the SQLAlchemy partial table integration."""
 
-    @pytest.mark.parametrize("column", ["city", "address", "region_code"])
+    @pytest.mark.parametrize("column", ["city", "address", "region_code", "slogan", "website"])
     def test_marked_column_nullable_only_on_partial(self, column: str) -> None:
         """Test that a marked column is nullable on the partial table alone."""
 
@@ -68,6 +69,21 @@ class TestSQLAlchemyPartialTable:
                 __tablename__ = "draft"
 
                 business_id: Mapped[Annotated[int, PartialAllowed()]] = mapped_column(primary_key=True)
+
+    def test_unresolvable_annotation_raises(self) -> None:
+        """Test that an annotation of a column that cannot be resolved is refused."""
+
+        class Base(DeclarativeBase):
+            """Declarative base of the rejected table."""
+
+        with pytest.raises(NameError, match="UnavailableType"):
+
+            class Draft(PartialSQLAlchemyMixin, Base, PartialTable):
+                """Partial model of a table declared by hand."""
+
+                __table__ = Table("draft", Base.metadata, Column("business_id", Integer, primary_key=True))
+
+                business_id: Mapped["UnavailableType"]
 
     def test_partial_table_stores_missing_fields(self, sqlalchemy_session: Session) -> None:
         """Test that the partial table stores a business without its marked fields."""

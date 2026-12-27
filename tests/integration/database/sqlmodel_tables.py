@@ -1,7 +1,7 @@
 from typing import Annotated, ClassVar
 
-from pydantic import AfterValidator
-from sqlalchemy import CheckConstraint, Column, ForeignKey, String
+from pydantic import AfterValidator, BaseModel
+from sqlalchemy import JSON, CheckConstraint, Column, ForeignKey, Integer, String
 from sqlmodel import Field, SQLModel
 
 from partial_tables import PartialAllowed, PartialSQLModelMixin, PartialTable
@@ -82,6 +82,7 @@ class OverrideBusiness(OverrideBusinessBase, table=True):
 class ContactMixin:
     """Marked fields of a base that is not a model."""
 
+    business_name: Annotated[str, PartialAllowed()]
     email: Annotated[str, PartialAllowed()]
     support_id: Annotated[int, PartialAllowed()] = Field(
         sa_column=Column(ForeignKey(Owner.__table__.c.owner_id), nullable=False)
@@ -119,9 +120,10 @@ class RegionalBusiness(RegionBase, OverrideBusinessBase, table=True):
 
 
 class LocalizedMixin:
-    """Redeclared field of a base that is not a model."""
+    """Redeclared fields of a base that is not a model."""
 
     city: int = Field(index=True)
+    phone: str
 
 
 class LocalizedBusinessDraft(LocalizedMixin, SQLModelBusinessBase, PartialTable, table=True):
@@ -134,3 +136,83 @@ class LocalizedBusiness(LocalizedMixin, SQLModelBusinessBase, table=True):
     """Complete table whose field a base that is not a model redeclares."""
 
     __tablename__ = "localized_business"
+
+
+class ArchivedBusinessDraft(OverrideBusinessBase, LocalizedMixin, PartialTable, table=True):
+    """Partial table whose field a later base that is not a model also declares."""
+
+    __tablename__ = "archived_business_draft"
+
+
+business_id_column = Column(Integer, primary_key=True)
+revision_column = Column(Integer, nullable=False)
+
+
+class RevisedBusinessBase(PartialSQLModelMixin, SQLModel):
+    """Fields and mapper options shared by both versioned tables."""
+
+    __mapper_args__ = {"version_id_col": revision_column, "primary_key": [business_id_column]}
+
+    business_id: int = Field(sa_column=business_id_column)
+    revision: int | None = Field(default=None, sa_column=revision_column)
+
+
+class RevisedBusinessDraft(RevisedBusinessBase, PartialTable, table=True):
+    """Partial table with an inherited version column."""
+
+    __tablename__ = "revised_business_draft"
+
+
+class RevisedBusiness(RevisedBusinessBase, table=True):
+    """Complete table with an inherited version column."""
+
+    __tablename__ = "revised_business"
+
+
+own_revision_column = Column(Integer, nullable=False)
+
+
+class RevisedOwner(PartialSQLModelMixin, SQLModel, table=True):
+    """Table with its own version column."""
+
+    __tablename__ = "revised_owner"
+    __mapper_args__ = {"version_id_col": own_revision_column}
+
+    owner_id: int = Field(primary_key=True)
+    revision: int | None = Field(default=None, sa_column=own_revision_column)
+
+
+class BranchBase(PartialSQLModelMixin, SQLModel):
+    """Fields whose types are defined after the tables."""
+
+    branch_id: int = Field(primary_key=True)
+    city: Annotated[str, PartialAllowed()]
+    location: "Location" = Field(sa_column=Column(JSON, nullable=False))
+    mailing_location: Annotated["Location", PartialAllowed()] = Field(sa_column=Column(JSON, nullable=False))
+
+
+class BranchDraft(BranchBase, PartialTable, table=True):
+    """Partial table with field types defined later."""
+
+    __tablename__ = "branch_draft"
+
+
+class Branch(BranchBase, table=True):
+    """Complete table with field types defined later."""
+
+    __tablename__ = "branch"
+
+
+class UnreadableBranchDraft(PartialSQLModelMixin, SQLModel, PartialTable, table=True):
+    """Partial table with a marker its annotation hides until the type is defined."""
+
+    __tablename__ = "unreadable_branch_draft"
+
+    branch_id: int = Field(primary_key=True)
+    location: "Annotated[Location, PartialAllowed()]" = Field(sa_column=Column(JSON, nullable=False))
+
+
+class Location(BaseModel):
+    """Location of a branch."""
+
+    city: str

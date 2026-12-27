@@ -1,12 +1,17 @@
 from typing import Annotated
 
 import pytest
-from sqlalchemy import CheckConstraint
+from pydantic import ValidationError
+from sqlalchemy import CheckConstraint, PrimaryKeyConstraint, inspect
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import registry
 from sqlmodel import Field, Session, SQLModel
 
 from partial_tables import PartialAllowed, PartialSQLModelMixin, PartialTable
 from tests.integration.database.sqlmodel_tables import (
+    ArchivedBusinessDraft,
+    Branch,
+    BranchDraft,
     Business,
     BusinessDraft,
     Contact,
@@ -19,6 +24,10 @@ from tests.integration.database.sqlmodel_tables import (
     Owner,
     RegionalBusiness,
     RegionalBusinessDraft,
+    RevisedBusiness,
+    RevisedBusinessDraft,
+    RevisedOwner,
+    UnreadableBranchDraft,
 )
 
 
@@ -49,6 +58,7 @@ class TestSQLModelPartialTable:
         columns = model.__table__.c
 
         assert columns.email.nullable is nullable
+        assert columns.business_name.nullable is nullable
         assert columns.support_id.nullable is nullable
         assert columns.support_id.references(Owner.__table__.c.owner_id)
 
@@ -104,19 +114,70 @@ class TestSQLModelPartialTable:
 
         assert (city.type.python_type, city.index, city.nullable) == (int, True, False)
 
+    def test_nearest_declaration_decides_marker(self) -> None:
+        """Test that the first base to declare a field decides whether it is marked."""
+
+        assert ArchivedBusinessDraft.__table__.c.city.nullable is True
+        assert LocalizedBusinessDraft.__table__.c.phone.nullable is False
+
+    @pytest.mark.parametrize("model", [RevisedBusinessDraft, RevisedBusiness, RevisedOwner])
+    def test_mapper_options_name_own_columns(
+        self, model: type[RevisedBusinessDraft | RevisedBusiness | RevisedOwner]
+    ) -> None:
+        """Test that a column named in the mapper options is the table's own."""
+
+        mapper = inspect(model)
+
+        assert mapper.version_id_col is model.__table__.c.revision
+        assert mapper.primary_key == tuple(model.__table__.primary_key)
+
+    def test_field_types_defined_later_apply(self) -> None:
+        """Test that markers apply when a field's type is defined after the tables."""
+
+        columns = BranchDraft.__table__.c
+        location = {"city": "Austin"}
+        values = {"branch_id": 1, "city": None, "location": location, "mailing_location": None}
+
+        assert (columns.location.nullable, columns.mailing_location.nullable) == (False, True)
+        assert Branch.__table__.c.mailing_location.nullable is False
+        assert BranchDraft.model_validate(values).mailing_location is None
+
+        with pytest.raises(ValidationError, match="mailing_location"):
+            Branch.model_validate({**values, "city": "Austin"})
+
+    def test_marker_unreadable_before_type_raises(self) -> None:
+        """Test that a marker inside an annotation the table could not resolve is refused."""
+
+        with pytest.raises(ValueError, match="location is marked"):
+            UnreadableBranchDraft.model_rebuild()
+
     def test_field_new_on_partial_table_is_nullable(self) -> None:
         """Test that a marked field only the partial table declares is nullable."""
 
         assert OverrideBusinessDraft.__table__.c.note.nullable is True
 
-    @pytest.mark.parametrize("options", [{"primary_key": True}, {"sa_column_kwargs": {"primary_key": True}}])
-    def test_marked_primary_key_raises(self, options: dict[str, object]) -> None:
+    @pytest.mark.parametrize(
+        ("options", "constraints"),
+        [
+            ({"primary_key": True}, ()),
+            ({"sa_column_kwargs": {"primary_key": True}}, ()),
+            ({}, (PrimaryKeyConstraint("business_id"),)),
+        ],
+    )
+    def test_marked_primary_key_raises(
+        self, options: dict[str, object], constraints: tuple[PrimaryKeyConstraint, ...]
+    ) -> None:
         """Test that a primary key cannot be marked."""
+
+        class Base(SQLModel, registry=registry()):
+            """Base of the rejected table."""
 
         with pytest.raises(ValueError, match="business_id is a primary key"):
 
-            class Draft(PartialSQLModelMixin, SQLModel, PartialTable):
+            class Draft(PartialSQLModelMixin, Base, PartialTable, table=True):
                 """Partial table with a marked primary key."""
+
+                __table_args__ = constraints
 
                 business_id: Annotated[int, PartialAllowed()] = Field(**options)
 

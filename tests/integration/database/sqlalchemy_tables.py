@@ -4,9 +4,12 @@ import uuid
 from typing import Annotated
 
 from sqlalchemy import ARRAY, ForeignKey, String
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column, relationship
+from typing_extensions import TypeAliasType
 
 from partial_tables import PartialAllowed, PartialSQLAlchemyMixin, PartialTable
+
+Slogan = TypeAliasType("Slogan", Annotated[str, PartialAllowed()])
 
 
 class SQLAlchemyBusinessBase(DeclarativeBase):
@@ -23,8 +26,16 @@ class BusinessBase(PartialSQLAlchemyMixin, SQLAlchemyBusinessBase):
     city: Mapped[Annotated[str, PartialAllowed()]] = mapped_column(unique=True)
     address: Mapped[Annotated[str, PartialAllowed()]] = mapped_column(index=True)
     region: Mapped[Annotated[str, PartialAllowed()]] = mapped_column("region_code")
+    slogan: Mapped[Slogan] = mapped_column()
     uuid: Mapped[uuid.UUID] = mapped_column(default=uuid.uuid4)
+    notes = mapped_column(String)
     tags: Mapped[list[Annotated[str, PartialAllowed()]]] = mapped_column(ARRAY(String))
+
+    @declared_attr
+    def website(cls) -> Mapped[Annotated[str, PartialAllowed()]]:
+        """Declare the website column on each table."""
+
+        return mapped_column()
 
 
 class DraftBase(BusinessBase, PartialTable):
