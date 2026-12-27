@@ -1,7 +1,8 @@
 from typing import Annotated, ClassVar
 
 from pydantic import AfterValidator, BaseModel
-from sqlalchemy import JSON, CheckConstraint, Column, ForeignKey, Integer, String
+from sqlalchemy import JSON, CheckConstraint, Column, ForeignKey, Integer, String, case
+from sqlalchemy.orm import declared_attr
 from sqlmodel import Field, SQLModel
 
 from partial_tables import PartialAllowed, PartialSQLModelMixin, PartialTable
@@ -151,7 +152,12 @@ revision_column = Column(Integer, nullable=False)
 class RevisedBusinessBase(PartialSQLModelMixin, SQLModel):
     """Fields and mapper options shared by both versioned tables."""
 
-    __mapper_args__ = {"version_id_col": revision_column, "primary_key": [business_id_column]}
+    __mapper_args__ = {
+        "version_id_col": revision_column,
+        "primary_key": [business_id_column],
+        "polymorphic_on": case((revision_column > 1, "revised"), else_="new"),
+        "polymorphic_identity": "new",
+    }
 
     business_id: int = Field(sa_column=business_id_column)
     revision: int | None = Field(default=None, sa_column=revision_column)
@@ -167,6 +173,38 @@ class RevisedBusiness(RevisedBusinessBase, table=True):
     """Complete table with an inherited version column."""
 
     __tablename__ = "revised_business"
+
+
+audit_revision_column = Column(Integer, nullable=False)
+
+
+class AuditBase(PartialSQLModelMixin, SQLModel):
+    """Fields and mapper options a method declares for both audit tables."""
+
+    audit_id: int = Field(primary_key=True)
+    revision: int | None = Field(default=None, sa_column=audit_revision_column)
+
+    @declared_attr.directive
+    def __mapper_args__(cls) -> dict[str, object]:
+        """Declare the version column."""
+
+        return {"version_id_col": audit_revision_column}
+
+
+class RegionalAuditBase(AuditBase):
+    """Base between the shared fields and the tables."""
+
+
+class AuditDraft(RegionalAuditBase, PartialTable, table=True):
+    """Partial table with a declared version column."""
+
+    __tablename__ = "audit_draft"
+
+
+class Audit(RegionalAuditBase, table=True):
+    """Complete table with a declared version column."""
+
+    __tablename__ = "audit"
 
 
 own_revision_column = Column(Integer, nullable=False)

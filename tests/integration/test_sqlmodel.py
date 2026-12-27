@@ -10,6 +10,8 @@ from sqlmodel import Field, Session, SQLModel
 from partial_tables import PartialAllowed, PartialSQLModelMixin, PartialTable
 from tests.integration.database.sqlmodel_tables import (
     ArchivedBusinessDraft,
+    Audit,
+    AuditDraft,
     Branch,
     BranchDraft,
     Business,
@@ -28,6 +30,7 @@ from tests.integration.database.sqlmodel_tables import (
     RevisedBusinessDraft,
     RevisedOwner,
     UnreadableBranchDraft,
+    audit_revision_column,
 )
 
 
@@ -120,9 +123,11 @@ class TestSQLModelPartialTable:
         assert ArchivedBusinessDraft.__table__.c.city.nullable is True
         assert LocalizedBusinessDraft.__table__.c.phone.nullable is False
 
-    @pytest.mark.parametrize("model", [RevisedBusinessDraft, RevisedBusiness, RevisedOwner])
+    @pytest.mark.parametrize(
+        "model", [RevisedBusinessDraft, RevisedBusiness, AuditDraft, Audit, RevisedOwner]
+    )
     def test_mapper_options_name_own_columns(
-        self, model: type[RevisedBusinessDraft | RevisedBusiness | RevisedOwner]
+        self, model: type[RevisedBusinessDraft | RevisedBusiness | AuditDraft | Audit | RevisedOwner]
     ) -> None:
         """Test that a column named in the mapper options is the table's own."""
 
@@ -130,6 +135,20 @@ class TestSQLModelPartialTable:
 
         assert mapper.version_id_col is model.__table__.c.revision
         assert mapper.primary_key == tuple(model.__table__.primary_key)
+
+    def test_first_table_keeps_base_column(self) -> None:
+        """Test that only a table that finds the base's column taken gets a copy."""
+
+        assert AuditDraft.__table__.c.revision is audit_revision_column
+        assert Audit.__table__.c.revision is not audit_revision_column
+
+    @pytest.mark.parametrize("model", [RevisedBusinessDraft, RevisedBusiness])
+    def test_mapper_expressions_name_own_columns(
+        self, model: type[RevisedBusinessDraft | RevisedBusiness]
+    ) -> None:
+        """Test that an expression in the mapper options reads the table's own column."""
+
+        assert f"{model.__tablename__}.revision > " in str(inspect(model).polymorphic_on)
 
     def test_field_types_defined_later_apply(self) -> None:
         """Test that markers apply when a field's type is defined after the tables."""
