@@ -6,34 +6,45 @@ authors = [
     { name = "Julien Kmec", email = "me@julien.dev" },
 ]
 readme = "README.md"
-packages = [{include = "partial_tables"}]
-requires-python = ">=3.11,<3.15"
+requires-python = ">=3.11,<3.16"
 dependencies = [
+    "pydantic>=2.13.4",
     "sqlalchemy>=2.0.51",
     "sqlmodel>=0.0.39",
-    "sqlalchemy-utils>=0.42.1",
-    "psycopg2-binary>=2.9.12",
+    "typing-extensions>=4.16.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/julien777z/partial-tables"
 
 [project.optional-dependencies]
 dev = [
-    "black",
-    "isort",
-    "pylint",
-    "pytest-cov>=7.1.0",
-    "pytest-asyncio>=1.4.0",
+    "black>=26.10.1",
+    "isort>=9.0.0",
+    "psycopg2-binary>=2.9.13",
+    "pyright>=1.1.410",
     "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
     "pytest-docker>=3.2.5",
     "pytest-sqlalchemy>=0.3.0",
 ]
 
-[project.urls]
-repository = "https://github.com/julien777z/partial-tables"
-
 [tool.black]
 line-length = 110
-target-version = ["py311", "py312", "py313", "py314"]
+
+[tool.isort]
+profile = "black"
+line_length = 110
+
+[tool.pyright]
+include = ["partial_tables"]
+typeCheckingMode = "strict"
+# SQLAlchemy deprecates Column.copy without a public replacement for Column._copy.
+reportPrivateUsage = false
+
+[tool.pytest.ini_options]
+filterwarnings = ["error"]
 
 [build-system]
-requires = ["poetry-core", "setuptools"]
+requires = ["poetry-core>=2.0.0"]
 build-backend = "poetry.core.masonry.api"
