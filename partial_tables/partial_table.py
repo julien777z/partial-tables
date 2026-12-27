@@ -78,22 +78,14 @@ class PartialSQLAlchemyMixin:
     """Base for SQLAlchemy models that have partial tables."""
 
 
-# The column each copy was made from, so that mapper options can name either.
-column_sources = WeakKeyDictionary[object, object]()
+# A copy of each column from before any table changed it, shared by the column and its later copies.
+column_templates = WeakKeyDictionary[object, Column[object]]()
 
 
-def copy_column(column: Column[object]) -> Column[object]:
-    """Copy a column, with the foreign keys a table already owns."""
+def has_table(column: object) -> bool:
+    """Report whether a table owns a column."""
 
-    copied = column._copy()
-
-    for key in column.foreign_keys:
-        if key.constraint:
-            copied.append_foreign_key(key._copy())
-
-    column_sources[copied] = column_sources.get(column, column)
-
-    return copied
+    return isinstance(getattr(column, "table", None), Table)
 
 
 def copy_schema_item(item: object) -> object:
@@ -108,8 +100,9 @@ def copy_column_options(options: FieldInfoMetadata, marked: bool) -> FieldInfoMe
     copied = replace(options)
     column = options.sa_column
 
-    if isinstance(column, Column) and (marked or cast(Table | None, column.table) is not None):
-        copied.sa_column = copy_column(column)
+    if column in column_templates and (marked or has_table(column)):
+        copied.sa_column = column_templates[column]._copy()
+        column_templates[copied.sa_column] = column_templates[column]
 
     if isinstance(options.sa_column_args, Sequence):
         copied.sa_column_args = [copy_schema_item(item) for item in options.sa_column_args]
@@ -117,15 +110,25 @@ def copy_column_options(options: FieldInfoMetadata, marked: bool) -> FieldInfoMe
     return copied
 
 
+def save_column_template(column: object) -> None:
+    """Save a copy of a column that no table has changed yet."""
+
+    if column in column_templates or has_table(column):
+        return
+
+    if isinstance(column, Column):
+        column_templates[column] = column._copy()
+
+
 def replace_columns(value: object, columns: Mapping[object, object]) -> object:
-    """Replace the columns a mapper option names, by the column each one or its copy came from."""
+    """Replace the columns a mapper option names, by the template each one shares."""
 
     if isinstance(value, list | tuple):
         return [replace_columns(item, columns) for item in cast(Sequence[object], value)]
 
     if isinstance(value, ClauseElement):
         return replacement_traverse(
-            value, {}, lambda element, **_: columns.get(column_sources.get(element, element))
+            value, {}, lambda element, **_: columns.get(column_templates.get(element, element))
         )
 
     return value
@@ -140,8 +143,16 @@ class PartialSQLModelMixin(BaseModel):
 
         super().__pydantic_init_subclass__(**kwargs)
 
-        for name in cls.model_fields.keys() - get_annotations(cls, format=Format.FORWARDREF).keys():
-            field = cls.model_fields[name]
+        own_names = get_annotations(cls, format=Format.FORWARDREF).keys()
+
+        for name, field in cls.model_fields.items():
+            for item in field.metadata:
+                if isinstance(item, FieldInfoMetadata):
+                    save_column_template(item.sa_column)
+
+            if name in own_names:
+                continue
+
             marked = issubclass(cls, PartialTable) and is_marked(cls, name)
             field.metadata = [
                 copy_column_options(item, marked) if isinstance(item, FieldInfoMetadata) else item
@@ -177,7 +188,7 @@ def use_own_columns(mapper: Mapper[object], cls: type) -> None:
     """Point the mapper options that name a copied column at the table's own column."""
 
     columns: dict[object, object] = {
-        column_sources.get(column, column): column for column in mapper.local_table.columns
+        column_templates.get(column, column): column for column in mapper.local_table.columns
     }
 
     for option in ("version_id_col", "polymorphic_on", "_primary_key_argument"):

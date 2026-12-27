@@ -2,7 +2,7 @@ from typing import Annotated
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import CheckConstraint, PrimaryKeyConstraint, inspect
+from sqlalchemy import CheckConstraint, Column, ForeignKeyConstraint, Integer, PrimaryKeyConstraint, inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import registry
 from sqlmodel import Field, Session, SQLModel
@@ -135,6 +135,45 @@ class TestSQLModelPartialTable:
 
         assert mapper.version_id_col is model.__table__.c.revision
         assert mapper.primary_key == tuple(model.__table__.primary_key)
+
+    @pytest.mark.parametrize(
+        "constraints",
+        [
+            (PrimaryKeyConstraint("contract_id", "owner_id"),),
+            (
+                PrimaryKeyConstraint("contract_id"),
+                ForeignKeyConstraint(["branch_id", "owner_id"], ["contract.branch_id", "contract.owner_id"]),
+            ),
+        ],
+    )
+    def test_table_constraints_stay_on_their_table(
+        self, constraints: tuple[PrimaryKeyConstraint | ForeignKeyConstraint, ...]
+    ) -> None:
+        """Test that a constraint one table declares does not reach the next table of the same base."""
+
+        class ContractBase(PartialSQLModelMixin, SQLModel, registry=registry()):
+            """Fields shared by both contract tables."""
+
+            contract_id: int
+            branch_id: int = Field(sa_column=Column(Integer, nullable=False))
+            owner_id: Annotated[int, PartialAllowed()] = Field(sa_column=Column(Integer, nullable=False))
+
+        class Contract(ContractBase, table=True):
+            """Complete table with its own constraint."""
+
+            __table_args__ = constraints
+
+        class ContractDraft(ContractBase, PartialTable, table=True):
+            """Partial table with its own primary key."""
+
+            __tablename__ = "contract_draft"
+            __table_args__ = (PrimaryKeyConstraint("contract_id"),)
+
+        draft = ContractDraft.__table__
+
+        assert Contract.__table__.constraints.issuperset(constraints)
+        assert draft.primary_key.columns.keys() == ["contract_id"]
+        assert not draft.foreign_keys
 
     def test_first_table_keeps_base_column(self) -> None:
         """Test that only a table that finds the base's column taken gets a copy."""
